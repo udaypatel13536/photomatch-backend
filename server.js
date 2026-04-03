@@ -195,8 +195,12 @@ app.post("/api/match", upload.single("selfie"), async (req, res) => {
     return res.status(400).json({ error: "No selfie image provided" });
   }
 
+  res.setTimeout(25000, () => {
+    res.status(504).json({ error: "Match timed out. Try selecting a specific event." });
+  });
+
   const { eventId, threshold } = req.body;
-  const similarityThreshold = parseFloat(threshold) || 0.55;
+  const similarityThreshold = parseFloat(threshold) || 0.45;
 
   // 1. Get selfie embedding from AI service
   const form = new FormData();
@@ -208,7 +212,7 @@ app.post("/api/match", upload.single("selfie"), async (req, res) => {
   const aiResponse = await axios.post(
     `${AI_URL}/extract-embedding`,
     form,
-    { headers: form.getHeaders(), timeout: 60000 }
+    { headers: form.getHeaders(), timeout: 25000 }
   );
 
   if (!aiResponse.data.faces || aiResponse.data.faces.length === 0) {
@@ -250,7 +254,7 @@ app.post("/api/match", upload.single("selfie"), async (req, res) => {
     params = [vectorStr, similarityThreshold];
   }
 
-  const matchResult = await pool.query(query, params);
+  const matchResult = await pool.query({ text: query, values: params, query_timeout: 20000 });
 
   // Deduplicate — keep highest similarity per photo
   const seen = new Map();

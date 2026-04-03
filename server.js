@@ -9,6 +9,9 @@ const { createClient } = require("@supabase/supabase-js");
 const axios = require("axios");
 const FormData = require("form-data");
 const crypto = require("crypto");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const app = express();
 app.use(cors());
@@ -29,9 +32,12 @@ const supabase = createClient(
 const STORAGE_BUCKET = "photos";
 const AI_URL = process.env.AI_SERVICE_URL;
 
-// ── Multer (in-memory file handling) ──
+// ── Multer (disk storage to avoid RAM limits) ──
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: os.tmpdir(),
+    filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}${path.extname(file.originalname)}`),
+  }),
   limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     if (file.mimetype.startsWith("image/")) cb(null, true);
@@ -100,10 +106,11 @@ app.post(
         // 1. Upload to Supabase Storage
         const ext = file.originalname.split(".").pop() || "jpg";
         const storagePath = `${eventId}/${crypto.randomUUID()}.${ext}`;
+        const fileBuffer = fs.readFileSync(file.path);
 
         const { error: uploadError } = await supabase.storage
           .from(STORAGE_BUCKET)
-          .upload(storagePath, file.buffer, {
+          .upload(storagePath, fileBuffer, {
             contentType: file.mimetype,
             upsert: false,
           });
@@ -120,7 +127,7 @@ app.post(
 
         // 3. Send to AI service for face detection
         const form = new FormData();
-        form.append("file", file.buffer, {
+        form.append("file", fs.createReadStream(file.path), {
           filename: file.originalname,
           contentType: file.mimetype,
         });
@@ -165,6 +172,8 @@ app.post(
         fileResult.status = "error";
         fileResult.error = err.message;
         console.error(`Failed: ${file.originalname}:`, err.message);
+      } finally {
+        try { fs.unlinkSync(file.path); } catch {}
       }
 
       results.push(fileResult);
@@ -191,7 +200,7 @@ app.post("/api/match", upload.single("selfie"), async (req, res) => {
 
   // 1. Get selfie embedding from AI service
   const form = new FormData();
-  form.append("file", req.file.buffer, {
+  form.append("file", fs.createReadStream(req.file.path), {
     filename: "selfie.jpg",
     contentType: "image/jpeg",
   });
@@ -273,6 +282,7 @@ app.post("/api/match", upload.single("selfie"), async (req, res) => {
     };
   });
 
+  try { fs.unlinkSync(req.file.path); } catch {}
   res.json({ matchCount: matches.length, threshold: similarityThreshold, matches });
 });
 

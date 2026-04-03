@@ -284,4 +284,27 @@ app.use((err, req, res, next) => {
 
 // ── Start ──
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => console.log(`API running on port ${PORT}`));
+app.listen(PORT, () => {
+  console.log(`API running on port ${PORT}`);
+
+  // Keep-alive ping every 14 minutes to prevent Render free tier sleep
+  const SELF_URL = process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
+  const AI_PING = process.env.AI_SERVICE_URL;
+
+  setInterval(async () => {
+    try {
+      await axios.get(`${SELF_URL}/api/health`, { timeout: 10000 });
+      console.log("Keep-alive: self ping ok");
+    } catch (e) {
+      console.log("Keep-alive: self ping failed", e.message);
+    }
+    if (AI_PING) {
+      try {
+        await axios.get(`${AI_PING}/health`, { timeout: 10000 });
+        console.log("Keep-alive: AI ping ok");
+      } catch (e) {
+        console.log("Keep-alive: AI ping failed", e.message);
+      }
+    }
+  }, 14 * 60 * 1000);
+});
